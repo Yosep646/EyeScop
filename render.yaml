@@ -4,7 +4,7 @@ services:
     runtime: python
     plan: free
     branch: main
-    buildCommand: pip install -r requirements-render.txt
+    buildCommand: pip install -r requirements-render.txt && python prepare_models.py
     startCommand: python server.py --host 0.0.0.0 --port $PORT
     healthCheckPath: /
     envVars:
