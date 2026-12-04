@@ -1,4 +1,7 @@
 import argparse,os,time
+from pathlib import Path
+from fastapi import FastAPI
+from fastapi.responses import HTMLResponse
 from PIL import Image
 import numpy as np
 import gradio as gr
@@ -152,13 +155,16 @@ with gr.Blocks(title='EyeScope | Biological Research Studio',delete_cache=(3600,
    def send_frame(im):
     a,b=snapshot(im);return a,b,'Fotograma enviado; análisis 2D calculado automáticamente.',*run(a,.5,.2,0,b,0,1,0)
    send.click(send_frame,last_frame,[image,source,sendinfo,overlay,heat,model2d,summary,table,plot,state,csvfile,jsonfile,crop,detail])
-  with gr.Tab('Volume Studio · 3D'):
+  with gr.Tab('Laboratorio virtual 3D'):
+   gr.Markdown('## Microscopio interactivo y atlas celular\nModelos anatómicos educativos listos para explorar, sin necesidad de cargar una imagen. Para reconstruir una detección utiliza la pestaña Reconstrucción neuronal 3D.')
+   gr.HTML('<a href="/virtual-lab" target="_blank" rel="noopener" style="display:inline-block;padding:12px 20px;border-radius:8px;background:#48e8ba;color:#08231d;font-weight:700;text-decoration:none;margin-bottom:10px">Abrir laboratorio 3D en pantalla completa ↗</a><iframe src="/virtual-lab" title="EyeScope laboratorio virtual 3D" style="width:100%;height:82vh;min-height:600px;border:1px solid #294352;border-radius:10px" allowfullscreen loading="lazy"></iframe>')
+  with gr.Tab('Reconstrucción neuronal 3D'):
    gr.Markdown('## Reconstrucción y exploración tridimensional\nGenera geometría a partir de la última detección 2D o importa un volumen TIFF. El relieve 2D es una aproximación, no profundidad observada.')
    with gr.Row():
     with gr.Column(scale=1,min_width=220,elem_classes='panel'):
      gr.Markdown('### Relieve de detección')
      direct3=gr.Image(sources=['upload','clipboard'],type='numpy',height=180,label='Imagen directa para 3D (opcional)')
-     input3=gr.Radio(['Último fotograma de detección','Imagen directa 3D','Análisis 2D actual','Muestra de demostración'],value='Último fotograma de detección',label='Fuente del modelo')
+     input3=gr.Radio(['Último fotograma de detección','Imagen directa 3D','Análisis 2D actual','Muestra de demostración'],value='Muestra de demostración',label='Fuente del modelo')
      cell3=gr.Number(value=0,precision=0,minimum=0,label='ID celular (0 = todas)')
      depth3=gr.Slider(3,40,12,step=1,label='Altura artificial (px)')
      alpha3=gr.Slider(.2,1,.85,label='Opacidad')
@@ -197,4 +203,10 @@ with gr.Blocks(title='EyeScope | Biological Research Studio',delete_cache=(3600,
    gr.Markdown('## Trazabilidad\nModelos regenerados durante compilación con datos sintéticos. No hay validación experimental. El detector ligero tipo YOLO usa entrenamiento sintético; YOLO oficial requiere pesos especializados. Utiliza únicamente imágenes de investigación no sensibles.')
 if __name__=='__main__':
  p=argparse.ArgumentParser();p.add_argument('--port',type=int,default=int(os.getenv('PORT','7860')));p.add_argument('--host',default='127.0.0.1');args=p.parse_args()
- app.queue(default_concurrency_limit=1,max_size=8).launch(server_name=args.host,server_port=args.port,share=False,theme=THEME,css=CSS,max_file_size='12mb')
+ import uvicorn
+ web=FastAPI()
+ @web.get('/virtual-lab',response_class=HTMLResponse)
+ def virtual_lab():return HTMLResponse((Path(__file__).resolve().parent/'virtual_lab.html').read_text(encoding='utf-8'))
+ app.queue(default_concurrency_limit=1,max_size=8)
+ web=gr.mount_gradio_app(web,app,path='/',theme=THEME,css=CSS,max_file_size='12mb')
+ uvicorn.run(web,host=args.host,port=args.port)
