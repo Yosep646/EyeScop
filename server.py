@@ -82,10 +82,10 @@ def video_detect(path,conf,iou,engine):
    yield out,rows,info+f' · video {n/fps:.1f} s',im
  finally:cap.release()
 with gr.Blocks(title='EyeScope | Biological Research Studio',delete_cache=(3600,3600)) as app:
- gr.Markdown('# ◉ EyeScope **AI**\nBiological Research Studio / Laboratorio científico · CPU · Prototipo de investigación',elem_id='brand')
+ gr.Markdown('# ◉ EyeScope **AI**\nBiological Research Studio · Laboratorio científico · Integración 2D/3D v2',elem_id='brand')
  state=gr.State(None,time_to_live=1800)
- with gr.Tabs():
-  with gr.Tab('Microscopía 2D'):
+ with gr.Tabs() as main_tabs:
+  with gr.Tab('Microscopía 2D',id='microscopy2d'):
    gr.Markdown('## Estación de análisis microscópico\n**01** Elige una muestra o importa una micrografía  ·  **02** Analiza  ·  **03** Explora los resultados',elem_id='guide2d')
    with gr.Row(elem_id='workspace2d'):
     with gr.Column(scale=1,min_width=235,elem_classes='panel'):
@@ -139,7 +139,7 @@ with gr.Blocks(title='EyeScope | Biological Research Studio',delete_cache=(3600,
    image.upload(lambda:'Imagen externa (sin validar)',None,source).then(auto_run2,[*ins2,auto2],outs2)
    app.load(safe_run2,ins2,outs2,api_name=False)
    overlay.select(pick,state,[crop,detail]);model2d.select(pick,state,[crop,detail])
-  with gr.Tab('Detección AI · Imagen / Cámara / Video'):
+  with gr.Tab('Detección AI · Imagen / Cámara / Video',id='detection'):
    gr.Markdown('## Detección de imágenes y video\nCarga una micrografía o activa la cámara. YOLOv8 BCCD detecta tres clases sanguíneas cuando su entrenamiento esté publicado. El detector ligero alternativo se entrena con datos sintéticos. Los modelos vegetales reales siguen pendientes. Solo usa material no sensible.')
    last_frame=gr.State(None,time_to_live=1800)
    with gr.Row():
@@ -151,8 +151,10 @@ with gr.Blocks(title='EyeScope | Biological Research Studio',delete_cache=(3600,
      enabled=gr.Checkbox(False,label='Inferencia continua',visible=False)
      camera_on=gr.Button('▶ Activar cámara',variant='primary');camera_off=gr.Button('■ Detener cámara');camera_status=gr.Markdown('**Cámara desactivada** · Ningún fotograma enviado.')
      detect=gr.Button('Detectar imagen',variant='primary')
-     send=gr.Button('Enviar último fotograma al laboratorio 2D')
-     sendinfo=gr.Markdown('El laboratorio 3D utiliza máscaras neuronales, no cajas de detección.')
+     send=gr.Button('Analizar y abrir laboratorio 2D')
+     send3=gr.Button('Generar modelo 3D de la imagen',variant='primary')
+     gr.Markdown('[Abrir atlas anatómico 3D](/virtual-lab?cell=onion) · Modelos educativos, sin necesidad de imagen.')
+     sendinfo=gr.Markdown('Importa una micrografía o captura un fotograma. Puedes generar el modelo 3D directamente.')
     with gr.Column(scale=2,elem_classes='panel'):
      with gr.Tabs() as sources_tabs:
       with gr.Tab('Importar imagen',id='image'):
@@ -184,13 +186,17 @@ with gr.Blocks(title='EyeScope | Biological Research Studio',delete_cache=(3600,
    cam.stream(stream,[cam,conf,iou,engine,enabled],[out,boxes,info,last_frame,camera_status],stream_every=.5,time_limit=60,concurrency_limit=1)
    job=play.click(video_detect,[video,conf,iou,engine],[out,boxes,info,last_frame],concurrency_limit=1)
    stop.click(lambda:None,None,None,cancels=[job],queue=False)
-   def send_frame(im):
-    a,b=snapshot(im);return a,b,'Fotograma enviado; análisis 2D calculado automáticamente.',*run(a,.5,.2,0,b,0,1,0)
-   send.click(send_frame,last_frame,[image,source,sendinfo,overlay,heat,model2d,summary,table,plot,state,csvfile,jsonfile,crop,detail])
-  with gr.Tab('Laboratorio virtual 3D'):
+   def send_frame(im,uploaded):
+    im=im if im is not None else uploaded
+    if im is None:return gr.skip(),gr.skip(),'Primero importa una imagen o captura un fotograma.',*[gr.skip()]*11,gr.skip()
+    a,b=snapshot(im);result=safe_run2(a,.5,.2,0,b,0,1,0)
+    return a,b,'Análisis 2D preparado.',*result,gr.update(selected='microscopy2d')
+   send.click(send_frame,[last_frame,file],[image,source,sendinfo,overlay,heat,model2d,summary,table,plot,state,csvfile,jsonfile,crop,detail,main_tabs])
+  with gr.Tab('Laboratorio virtual 3D',id='virtual3d'):
    gr.Markdown('## Microscopio interactivo y atlas celular\nModelos anatómicos educativos listos para explorar, sin necesidad de cargar una imagen. Para reconstruir una detección utiliza la pestaña Reconstrucción neuronal 3D.')
+   gr.HTML('<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"><a href="/virtual-lab?cell=onion" target="_blank">Célula vegetal 3D</a> · <a href="/virtual-lab?cell=cheek" target="_blank">Célula animal 3D</a> · <a href="/virtual-lab?cell=rbc" target="_blank">Eritrocito 3D</a></div>')
    gr.HTML('<a href="/virtual-lab" target="_blank" rel="noopener" style="display:inline-block;padding:12px 20px;border-radius:8px;background:#48e8ba;color:#08231d;font-weight:700;text-decoration:none;margin-bottom:10px">Abrir laboratorio 3D en pantalla completa ↗</a><iframe src="/virtual-lab" title="EyeScope laboratorio virtual 3D" style="width:100%;height:82vh;min-height:600px;border:1px solid #294352;border-radius:10px" allowfullscreen loading="lazy"></iframe>')
-  with gr.Tab('Reconstrucción neuronal 3D'):
+  with gr.Tab('Reconstrucción neuronal 3D',id='neural3d'):
    gr.Markdown('## Reconstrucción y exploración tridimensional\nGenera geometría a partir de la última detección 2D o importa un volumen TIFF. El relieve 2D es una aproximación, no profundidad observada.')
    with gr.Row():
     with gr.Column(scale=1,min_width=220,elem_classes='panel'):
@@ -227,6 +233,20 @@ with gr.Blocks(title='EyeScope | Biological Research Studio',delete_cache=(3600,
      fig,msg,obj,ply=relief(r,i,h,o);return fig,msg+note,obj,ply
     except Exception as exc:return None,'No se generó el modelo: '+str(exc),None,None
    make3.click(generate3,[state,last_frame,direct3,input3,cell3,depth3,alpha3],[view3,status3,obj3,ply3],api_name='volume3d')
+   def detection_to_3d(last,uploaded,h,o):
+    im=last if last is not None else uploaded
+    if im is None:return 'Importa primero una micrografía o captura un fotograma.',*[gr.skip()]*8
+    try:
+     a,src=snapshot(im);r=segment_frame(a)
+     fig,msg,obj,ply=generate3(r,None,None,'Análisis 2D actual',0,h,o)
+     if fig is None:return msg,*[gr.skip()]*8
+     return 'Modelo generado. Abriendo visor 3D.',r,a,'Análisis 2D actual',fig,msg,obj,ply,gr.update(selected='neural3d')
+    except Exception as exc:return 'No se pudo generar el modelo: '+str(exc),*[gr.skip()]*8
+   send3.click(detection_to_3d,[last_frame,file,depth3,alpha3],[sendinfo,state,direct3,input3,view3,status3,obj3,ply3,main_tabs])
+   direct3.upload(lambda: 'Imagen directa 3D',None,input3,queue=False)
+   def initial_geometry():return generate3(None,None,None,'Muestra de demostración',0,12,.85)
+   demo3=gr.Button('Abrir demostración 3D',variant='secondary')
+   demo3.click(initial_geometry,None,[view3,status3,obj3,ply3])
    def stack_safe(p,x,z,o):
     try:return stack(p,x,z,o)
     except Exception as exc:return None,'No se generó el volumen: '+str(exc),None,None
@@ -238,7 +258,11 @@ if __name__=='__main__':
  import uvicorn
  web=FastAPI()
  @web.get('/virtual-lab',response_class=HTMLResponse)
- def virtual_lab():return HTMLResponse((Path(__file__).resolve().parent/'virtual_lab.html').read_text(encoding='utf-8'))
+ def virtual_lab(cell: str = ''):
+  html=(Path(__file__).resolve().parent/'virtual_lab.html').read_text(encoding='utf-8')
+  if cell in {'rbc','wbc','plt','onion','cheek','para'}:
+   html=html.replace('init();\n</script>', 'init();openModel('+repr(cell)+');\n</script>')
+  return HTMLResponse(html)
  app.queue(default_concurrency_limit=1,max_size=8)
  web=gr.mount_gradio_app(web,app,path='/',theme=THEME,css=CSS,max_file_size='12mb')
  uvicorn.run(web,host=args.host,port=args.port)
