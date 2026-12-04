@@ -43,6 +43,7 @@ def volume_call(fn,*args):
  try:return fn(*args)
  except Exception as e:raise gr.Error(str(e)) from e
 CSS=".gradio-container{background:#08121e!important;max-width:none!important;padding:14px!important;color:#e9f4fa!important} #brand h1{font-size:32px;color:#eaf6ff} #brand strong{color:#48e8ba} .panel{background:#101e2c!important;border:1px solid #294352!important;border-radius:12px!important;padding:12px!important} #run{background:#48e8ba!important;color:#071921!important;font-weight:700}"
+CSS += """ #guide2d{padding:12px 16px;background:#112635;border:1px solid #294352;border-radius:12px} #workspace2d{align-items:flex-start;gap:12px} #workspace2d .panel{background:#101e2c!important;border-radius:14px!important;padding:14px!important} #summary2d{padding:12px;background:#0b1723;border:1px solid #30544d;border-radius:10px} #run{min-height:48px!important;box-shadow:0 4px 18px #48e8ba20} #workspace2d h3{font-size:15px!important;color:#9fe7d6!important} @media(max-width:800px){#workspace2d{flex-direction:column!important} #workspace2d > div{width:100%!important;min-width:0!important}} """
 THEME=gr.themes.Base(primary_hue='emerald',neutral_hue='slate').set(body_background_fill='#08121e',body_background_fill_dark='#08121e',body_text_color='#e9f4fa',body_text_color_dark='#e9f4fa',block_background_fill='#101e2c',block_background_fill_dark='#101e2c',input_background_fill='#152b3b',input_background_fill_dark='#152b3b')
 HEADERS=['ID','X','Y','Área px²','Perímetro px','Circularidad','Excentricidad','Puntuación']
 def run(im,th,op,scale,source,blur,illum,noise):
@@ -84,29 +85,60 @@ with gr.Blocks(title='EyeScope | Biological Research Studio',delete_cache=(3600,
  gr.Markdown('# ◉ EyeScope **AI**\nBiological Research Studio / Laboratorio científico · CPU · Prototipo de investigación',elem_id='brand')
  state=gr.State(None,time_to_live=1800)
  with gr.Tabs():
-  with gr.Tab('Microscopía y modelado 2D'):
-   with gr.Row():
-    with gr.Column(scale=1,min_width=200,elem_classes='panel'):
-     gr.Markdown('### Explorador de muestras')
-     kind=gr.Dropdown(NAMES,value=NAMES[4],label='Categoría simulada');seed=gr.Number(value=41000,precision=0,label='Semilla');gen=gr.Button('Nueva muestra')
-     source=gr.Radio(['Simulación','Imagen externa (sin validar)'],value='Simulación',label='Origen')
-     gr.Markdown('### Control microscópico')
-     th=gr.Slider(.2,.95,.5,label='Umbral nuclear');op=gr.Slider(0,1,.2,label='Opacidad de máscara');scale=gr.Number(0,minimum=0,label='µm/píxel (0 sin calibrar)');blur=gr.Slider(0,3,0,label='Desenfoque simulado');illum=gr.Slider(.3,1.5,1,label='Iluminación');noise=gr.Slider(0,.15,0,label='Ruido simulado');go=gr.Button('Ejecutar análisis',elem_id='run')
-    with gr.Column(scale=3,min_width=400,elem_classes='panel'):
-     gr.Markdown('### Visor microscópico')
-     with gr.Tabs():
-      with gr.Tab('Micrografía'):
-       image=gr.Image(value=sample(NAMES[4],41000),type='numpy',height=440,label='Importar imagen o analizar muestra',sources=['upload','clipboard'])
-      with gr.Tab('Detección'):
-       overlay=gr.Image(height=440,label='Contornos y núcleos · selecciona una célula',interactive=False)
-      with gr.Tab('Mapa neuronal'):
-       heat=gr.Image(height=440,label='Puntuación nuclear',interactive=False)
-      with gr.Tab('Modelo 2D'):
-       model2d=gr.Image(height=440,label='Mapa de instancias · selecciona una célula',interactive=False)
-     table=gr.Dataframe(headers=HEADERS,interactive=False,label='Resultados celulares')
-    with gr.Column(scale=1,min_width=230,elem_classes='panel'):
-     summary=gr.Markdown('### Resumen del análisis');crop=gr.Image(height=135,label='Inspector celular',interactive=False);detail=gr.Markdown('Selecciona una célula después del análisis.');plot=gr.Plot(label='Distribución de áreas');csvfile=gr.File(label='Exportar CSV');jsonfile=gr.File(label='Exportar JSON')
-   gen.click(lambda k,s:(sample(k,s),'Simulación'),[kind,seed],[image,source]);image.upload(lambda:'Imagen externa (sin validar)',None,source);go.click(run,[image,th,op,scale,source,blur,illum,noise],[overlay,heat,model2d,summary,table,plot,state,csvfile,jsonfile,crop,detail],api_name='detect');overlay.select(pick,state,[crop,detail]);model2d.select(pick,state,[crop,detail])
+  with gr.Tab('Microscopía 2D'):
+   gr.Markdown('## Estación de análisis microscópico\n**01** Elige una muestra o importa una micrografía  ·  **02** Analiza  ·  **03** Explora los resultados',elem_id='guide2d')
+   with gr.Row(elem_id='workspace2d'):
+    with gr.Column(scale=1,min_width=235,elem_classes='panel'):
+     gr.Markdown('### 01 / Fuente')
+     kind=gr.Dropdown(NAMES,value=NAMES[4],label='Muestra de demostración')
+     gen=gr.Button('Generar muestra y analizar',variant='secondary')
+     image=gr.Image(value=sample(NAMES[4],41000),type='numpy',height=190,label='Importar micrografía',sources=['upload','clipboard'])
+     source=gr.Radio(['Simulación','Imagen externa (sin validar)'],value='Simulación',label='Origen',interactive=False)
+     go=gr.Button('▶ Analizar imagen',elem_id='run',variant='primary')
+     auto2=gr.Checkbox(True,label='Analizar al importar')
+     with gr.Accordion('Ajustes avanzados',open=False):
+      seed=gr.Number(value=41000,precision=0,label='Semilla de simulación')
+      th=gr.Slider(.2,.95,.5,label='Umbral nuclear')
+      op=gr.Slider(0,1,.2,label='Opacidad de máscara')
+      scale=gr.Number(0,minimum=0,label='µm/píxel (0 = sin calibrar)')
+      blur=gr.Slider(0,3,0,label='Desenfoque simulado')
+      illum=gr.Slider(.3,1.5,1,label='Iluminación')
+      noise=gr.Slider(0,.15,0,label='Ruido simulado')
+     gr.Markdown('Modelo experimental entrenado con datos sintéticos. No usar para diagnóstico.')
+    with gr.Column(scale=3,min_width=360,elem_classes='panel'):
+     gr.Markdown('### 02 / Visor de resultados')
+     with gr.Tabs(selected='overlay2') as views2:
+      with gr.Tab('Detección',id='overlay2'):
+       overlay=gr.Image(height=460,label='Contornos y núcleos · pulsa una célula',interactive=False)
+      with gr.Tab('Modelo 2D',id='model2'):
+       model2d=gr.Image(height=460,label='Mapa de instancias · pulsa una célula',interactive=False)
+      with gr.Tab('Mapa nuclear',id='heat2'):
+       heat=gr.Image(height=460,label='Puntuación nuclear',interactive=False)
+     with gr.Accordion('Tabla de mediciones celulares',open=False):
+      table=gr.Dataframe(headers=HEADERS,interactive=False,label='Resultados celulares')
+    with gr.Column(scale=1,min_width=245,elem_classes='panel'):
+     gr.Markdown('### 03 / Inspector científico')
+     summary=gr.Markdown('Selecciona una imagen para iniciar.',elem_id='summary2d')
+     crop=gr.Image(height=150,label='Célula seleccionada',interactive=False)
+     detail=gr.Markdown('Pulsa una célula en el visor.')
+     with gr.Accordion('Estadísticas y exportación',open=False):
+      plot=gr.Plot(label='Distribución de áreas')
+      csvfile=gr.File(label='Descargar CSV')
+      jsonfile=gr.File(label='Descargar JSON')
+   ins2=[image,th,op,scale,source,blur,illum,noise]
+   outs2=[overlay,heat,model2d,summary,table,plot,state,csvfile,jsonfile,crop,detail]
+   def safe_run2(*args):
+    if args[0] is None:return None,None,None,'Carga una micrografía.',[],None,None,None,None,None,'Sin selección.'
+    try:return run(*args)
+    except Exception as exc:return None,None,None,'No se pudo analizar: '+str(exc),[],None,None,None,None,None,'Sin selección.'
+   def auto_run2(im,t,o,sc,src,b,l,n,auto):
+    if not auto:return (None,None,None,'Imagen lista. Pulsa Analizar imagen.',[],None,None,None,None,None,'Sin selección.')
+    return safe_run2(im,t,o,sc,src,b,l,n)
+   go.click(safe_run2,ins2,outs2,api_name='detect')
+   gen.click(lambda k,s:(sample(k,int(s)),'Simulación'),[kind,seed],[image,source]).then(safe_run2,ins2,outs2)
+   image.upload(lambda:'Imagen externa (sin validar)',None,source).then(auto_run2,[*ins2,auto2],outs2)
+   app.load(safe_run2,ins2,outs2,api_name=False)
+   overlay.select(pick,state,[crop,detail]);model2d.select(pick,state,[crop,detail])
   with gr.Tab('Detección AI · Imagen / Cámara / Video'):
    gr.Markdown('## Detección de imágenes y video\nCarga una micrografía o activa la cámara. YOLOv8 BCCD detecta tres clases sanguíneas cuando su entrenamiento esté publicado. El detector ligero alternativo se entrena con datos sintéticos. Los modelos vegetales reales siguen pendientes. Solo usa material no sensible.')
    last_frame=gr.State(None,time_to_live=1800)
