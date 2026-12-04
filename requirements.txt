@@ -1,0 +1,11 @@
+numpy
+torch
+scipy
+scikit-image
+scikit-learn
+joblib
+tifffile
+Pillow
+matplotlib
+opencv-python
+gradio==6.5.1
