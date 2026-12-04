@@ -6,9 +6,9 @@ import tempfile
 from pathlib import Path
 import tifffile
 
-def surface(mask, spacing=(1,1,1)):
+def surface(mask, spacing=(1,1,1), step=1):
     if not np.any(mask): raise ValueError("No se detectaron estructuras.")
-    v,f,_,_=marching_cubes(np.pad(mask.astype(np.uint8),1),level=.5,spacing=spacing,step_size=1)
+    v,f,_,_=marching_cubes(np.pad(mask.astype(np.uint8),1),level=.5,spacing=spacing,step_size=step)
     v-=np.asarray(spacing)
     return v[:,::-1], f[:,::-1]
 
@@ -29,8 +29,15 @@ def from_detection(result, cell_id=0, height=12):
         h=np.sqrt(d/max(float(d.max()),1))*height/2
         z=np.arange(height+1)-height/2
         solid=(abs(z[:,None,None])<=h[None,:,:])&m[None,:,:]
-        v,f=surface(solid); v+=np.array([x0,y0,-height/2]);meshes.append((i,v,f))
-    return meshes,"Relieve conceptual derivado de máscaras 2D; altura artificial; unidades de píxel."
+        # Resample oversized instances before meshing; retain original coordinate scale.
+        stride=max(1,int(np.ceil(np.sqrt(m.sum()/1500))))
+        if stride>1:
+            reduced=ndi.maximum_filter(solid,size=(1,stride,stride))[:,::stride,::stride]
+            v,f=surface(reduced,(1,stride,stride))
+        else:
+            v,f=surface(solid)
+        v+=np.array([x0,y0,-height/2]);meshes.append((i,v,f))
+    return meshes,"Relieve conceptual derivado de máscaras 2D; resolución adaptativa en instancias grandes; altura artificial; unidades de píxel."
 
 def from_stack(path,xy,z):
     if not path: raise ValueError("Importa un TIFF ZYX.")
@@ -54,7 +61,15 @@ def output(meshes,description,opacity=.85):
     colors=["#48e8ba","#649cff","#b59ae8","#f5cb72","#45c7e8"]
     fig=go.Figure(); folder=Path(tempfile.mkdtemp(prefix="eyescope3d_"));obj=folder/"eyescope.obj"; ply=folder/"eyescope.ply"; offset=0
     total_v=sum(len(v) for _,v,f in meshes);total_f=sum(len(f) for _,v,f in meshes)
-    if total_v>180000 or total_f>360000:raise ValueError("Malla demasiado grande; selecciona una región menor.")
+    if total_v>180000 or total_f>360000:
+        kept=[];nv=nf=0
+        for mesh in sorted(meshes,key=lambda m:len(m[1]),reverse=True):
+            _,v,f=mesh
+            if nv+len(v)<=180000 and nf+len(f)<=360000:
+                kept.append(mesh);nv+=len(v);nf+=len(f)
+        if not kept:raise ValueError("La instancia supera el presupuesto de geometría; reduce la altura o selecciona otra región.")
+        description+=f" Se muestran {len(kept)} de {len(meshes)} instancias por límite de memoria."
+        meshes=kept;total_v=nv;total_f=nf
     with obj.open("w") as fo,ply.open("w") as fp:
         fo.write("# "+description+"\n")
         fp.write(f"ply\nformat ascii 1.0\nelement vertex {total_v}\nproperty float x\nproperty float y\nproperty float z\nelement face {total_f}\nproperty list uchar int vertex_indices\nend_header\n")
