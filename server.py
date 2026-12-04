@@ -8,6 +8,33 @@ from volume3d import relief, stack
 from grid_detector import detect as grid_detect
 from blood_yolo import detect as blood_detect, MODEL as BLOOD_MODEL
 from eyescope_engine import ROOT, LOCK
+import importlib.util
+
+def available_engines():
+ choices=['Segmentación microscópica (experimental)','Detector ligero tipo YOLO (sintético)']
+ if BLOOD_MODEL.is_file():choices.append('YOLOv8 oficial · Sangre (BCCD)')
+ if (ROOT/'weights'/'cells.pt').is_file() and importlib.util.find_spec('ultralytics'):choices.append('YOLO oficial (pesos propios)')
+ return choices
+
+def fit_image(im,limit=384):
+ if im is None:return None
+ p=Image.fromarray(np.asarray(im)).convert('RGB');p.thumbnail((limit,limit));return np.array(p)
+
+def segment_frame(im):
+ a=fit_image(im)
+ if a is None:raise ValueError('Carga una micrografía o captura un fotograma.')
+ return analyze_2d(a,source='Imagen externa (sin validar)')
+
+def segment_boxes(im,conf):
+ from PIL import ImageDraw
+ r=segment_frame(im);pic=Image.fromarray(r['overlay']);d=ImageDraw.Draw(pic);rows=[]
+ for row in r['report']['cells']:
+  if row['score']<conf:continue
+  y,x=np.where(r['labels']==row['id'])
+  if not len(x):continue
+  b=[int(x.min()),int(y.min()),int(x.max()),int(y.max())];d.rectangle(b,outline='#48e8ba',width=1);d.text((b[0],max(0,b[1]-10)),str(row['id']),fill='#48e8ba');rows.append([row['id'],'Célula candidata',round(row['score'],3),*b])
+ return np.array(pic),rows,f"{len(rows)} candidatos · {r['report']['elapsed_ms']:.0f} ms · Segmentación experimental (no YOLO; sin validación real)."
+
 
 def volume_call(fn,*args):
  try:return fn(*args)
@@ -25,6 +52,7 @@ def run(im,th,op,scale,source,blur,illum,noise):
 def pick(r,evt:gr.SelectData):return inspect(r,*evt.index[:2])
 def live(im,conf,iou,engine):
  try:
+  if engine=='Segmentación microscópica (experimental)':return segment_boxes(im,conf)
   if engine=='YOLOv8 oficial · Sangre (BCCD)':return blood_detect(im,conf,iou)
   if engine=='YOLO oficial (pesos propios)':return yolo_detect(im,conf,iou)
   with LOCK:return grid_detect(im,conf,iou)
@@ -81,7 +109,8 @@ with gr.Blocks(title='EyeScope | Biological Research Studio',delete_cache=(3600,
    last_frame=gr.State(None,time_to_live=1800)
    with gr.Row():
     with gr.Column(scale=1,elem_classes='panel'):
-     engine=gr.Radio(['YOLOv8 oficial · Sangre (BCCD)','Detector ligero tipo YOLO (sintético)','YOLO oficial (pesos propios)'],value='YOLOv8 oficial · Sangre (BCCD)' if BLOOD_MODEL.is_file() else 'Detector ligero tipo YOLO (sintético)',label='Motor')
+     engine=gr.Radio(available_engines(),value=available_engines()[0],label='Motor disponible')
+     gr.Markdown('**YOLO sanguíneo:** '+('pesos disponibles; solo frotis de sangre.' if BLOOD_MODEL.is_file() else 'entrenamiento pendiente; opción oculta hasta disponer de pesos.'))
      conf=gr.Slider(.1,.95,.35,label='Umbral de puntuación');iou=gr.Slider(.1,.9,.5,label='IoU / NMS')
      auto=gr.Checkbox(True,label='Detectar automáticamente al importar')
      enabled=gr.Checkbox(False,label='Inferencia continua',visible=False)
@@ -104,7 +133,11 @@ with gr.Blocks(title='EyeScope | Biological Research Studio',delete_cache=(3600,
    camera_off.click(lambda:(False,gr.update(value=None,visible=False),'**Detección detenida** · Cierra también la captura con el control del visor si el navegador mantiene el permiso.'),None,[enabled,cam,camera_status],queue=False)
    boxes=gr.Dataframe(headers=['ID cuadro','Clase','Puntuación','X1','Y1','X2','Y2'],interactive=False)
    def frame(im,c,i,e):
-    a,b,d=live(im,c,i,e);return a,b,d,im
+    if im is None:return None,[],'Carga una imagen o captura un fotograma.',None
+    try:
+     a,b,d=live(im,c,i,e);return a,b,d,im
+    except Exception as exc:
+     return fit_image(im,640),[],'No se pudo ejecutar el motor: '+str(exc),im
    def auto_frame(im,c,i,e,on):
     if im is None or not on:return gr.skip(),gr.skip(),gr.skip(),gr.skip()
     return frame(im,c,i,e)
@@ -117,13 +150,15 @@ with gr.Blocks(title='EyeScope | Biological Research Studio',delete_cache=(3600,
    job=play.click(video_detect,[video,conf,iou,engine],[out,boxes,info,last_frame],concurrency_limit=1)
    stop.click(lambda:None,None,None,cancels=[job],queue=False)
    def send_frame(im):
-    a,b=snapshot(im);return a,b,'Fotograma enviado. Abre Microscopía y modelado 2D y ejecuta análisis; luego Volume Studio 3D.'
-   send.click(send_frame,last_frame,[image,source,sendinfo])
+    a,b=snapshot(im);return a,b,'Fotograma enviado; análisis 2D calculado automáticamente.',*run(a,.5,.2,0,b,0,1,0)
+   send.click(send_frame,last_frame,[image,source,sendinfo,overlay,heat,model2d,summary,table,plot,state,csvfile,jsonfile,crop,detail])
   with gr.Tab('Volume Studio · 3D'):
    gr.Markdown('## Reconstrucción y exploración tridimensional\nGenera geometría a partir de la última detección 2D o importa un volumen TIFF. El relieve 2D es una aproximación, no profundidad observada.')
    with gr.Row():
     with gr.Column(scale=1,min_width=220,elem_classes='panel'):
      gr.Markdown('### Relieve de detección')
+     direct3=gr.Image(sources=['upload','clipboard'],type='numpy',height=180,label='Imagen directa para 3D (opcional)')
+     input3=gr.Radio(['Último fotograma de detección','Imagen directa 3D','Análisis 2D actual','Muestra de demostración'],value='Último fotograma de detección',label='Fuente del modelo')
      cell3=gr.Number(value=0,precision=0,minimum=0,label='ID celular (0 = todas)')
      depth3=gr.Slider(3,40,12,step=1,label='Altura artificial (px)')
      alpha3=gr.Slider(.2,1,.85,label='Opacidad')
@@ -135,12 +170,29 @@ with gr.Blocks(title='EyeScope | Biological Research Studio',delete_cache=(3600,
      makez=gr.Button('Segmentar volumen TIFF')
     with gr.Column(scale=3,elem_classes='panel'):
      view3=gr.Plot(label='Visor 3D · rotar, acercar y desplazar')
-     status3=gr.Markdown('Ejecuta primero el análisis 2D o importa un volumen.')
+     status3=gr.Markdown('Elige una fuente y genera el modelo. No necesitas pasar antes por el laboratorio 2D si ya importaste una imagen en Detección AI.')
      with gr.Row():
       obj3=gr.File(label='Exportar OBJ')
       ply3=gr.File(label='Exportar PLY')
-   make3.click(lambda r,i,h,o:volume_call(relief,r,i,h,o),[state,cell3,depth3,alpha3],[view3,status3,obj3,ply3],api_name='volume3d')
-   makez.click(lambda p,x,z,o:volume_call(stack,p,x,z,o),[zfile,xy3,z3,alpha3],[view3,status3,obj3,ply3],api_name='stack3d')
+   def generate3(r,last,direct,choice,i,h,o):
+    try:
+     if choice=='Muestra de demostración':r=analyze_2d(sample(NAMES[4],41000))
+     elif choice=='Imagen directa 3D':r=segment_frame(direct)
+     elif choice=='Último fotograma de detección':
+      if last is None:return None,'Carga una imagen en Detección AI o elige Imagen directa 3D / Muestra de demostración.',None,None
+      r=segment_frame(last)
+     elif r is None:return None,'Ejecuta análisis 2D o elige otra fuente.',None,None
+     if not r['report']['cells']:return None,'No se encontraron máscaras celulares. Prueba otra micrografía; no se generará geometría inventada.',None,None
+     labels=r['labels'];rows=r['report']['cells'];note=''
+     if not i and len(rows)>80:
+      rows=sorted(rows,key=lambda x:x['area_px'],reverse=True)[:80];r={**r,'report':{**r['report'],'cells':rows}};note=' · Se muestran las 80 instancias mayores.'
+     fig,msg,obj,ply=relief(r,i,h,o);return fig,msg+note,obj,ply
+    except Exception as exc:return None,'No se generó el modelo: '+str(exc),None,None
+   make3.click(generate3,[state,last_frame,direct3,input3,cell3,depth3,alpha3],[view3,status3,obj3,ply3],api_name='volume3d')
+   def stack_safe(p,x,z,o):
+    try:return stack(p,x,z,o)
+    except Exception as exc:return None,'No se generó el volumen: '+str(exc),None,None
+   makez.click(stack_safe,[zfile,xy3,z3,alpha3],[view3,status3,obj3,ply3],api_name='stack3d')
   with gr.Tab('Información'):
    gr.Markdown('## Trazabilidad\nModelos regenerados durante compilación con datos sintéticos. No hay validación experimental. El detector ligero tipo YOLO usa entrenamiento sintético; YOLO oficial requiere pesos especializados. Utiliza únicamente imágenes de investigación no sensibles.')
 if __name__=='__main__':
