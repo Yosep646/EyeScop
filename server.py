@@ -6,6 +6,7 @@ from eyescope_engine import NAMES,sample,analyze_2d,inspect,export,yolo_detect
 from matplotlib.figure import Figure
 from volume3d import relief, stack
 from grid_detector import detect as grid_detect
+from blood_yolo import detect as blood_detect, MODEL as BLOOD_MODEL
 from eyescope_engine import ROOT, LOCK
 
 def volume_call(fn,*args):
@@ -24,6 +25,7 @@ def run(im,th,op,scale,source,blur,illum,noise):
 def pick(r,evt:gr.SelectData):return inspect(r,*evt.index[:2])
 def live(im,conf,iou,engine):
  try:
+  if engine=='YOLOv8 oficial · Sangre (BCCD)':return blood_detect(im,conf,iou)
   if engine=='YOLO oficial (pesos propios)':return yolo_detect(im,conf,iou)
   with LOCK:return grid_detect(im,conf,iou)
  except (ValueError,RuntimeError,ImportError,OSError) as e:raise gr.Error(str(e)) from e
@@ -75,28 +77,31 @@ with gr.Blocks(title='EyeScope | Biological Research Studio',delete_cache=(3600,
      summary=gr.Markdown('### Resumen del análisis');crop=gr.Image(height=135,label='Inspector celular',interactive=False);detail=gr.Markdown('Selecciona una célula después del análisis.');plot=gr.Plot(label='Distribución de áreas');csvfile=gr.File(label='Exportar CSV');jsonfile=gr.File(label='Exportar JSON')
    gen.click(lambda k,s:(sample(k,s),'Simulación'),[kind,seed],[image,source]);image.upload(lambda:'Imagen externa (sin validar)',None,source);go.click(run,[image,th,op,scale,source,blur,illum,noise],[overlay,heat,model2d,summary,table,plot,state,csvfile,jsonfile,crop,detail],api_name='detect');overlay.select(pick,state,[crop,detail]);model2d.select(pick,state,[crop,detail])
   with gr.Tab('Detección AI · Imagen / Cámara / Video'):
-   gr.Markdown('## Detección de imágenes y video\nCarga una micrografía o activa la cámara. El detector ligero tipo YOLO se entrena con datos sintéticos; no equivale a YOLO oficial ni valida células reales. YOLO oficial requiere weights/cells.pt y Ultralytics. Solo usa material no sensible.')
+   gr.Markdown('## Detección de imágenes y video\nCarga una micrografía o activa la cámara. YOLOv8 BCCD detecta tres clases sanguíneas cuando su entrenamiento esté publicado. El detector ligero alternativo se entrena con datos sintéticos. Los modelos vegetales reales siguen pendientes. Solo usa material no sensible.')
    last_frame=gr.State(None,time_to_live=1800)
    with gr.Row():
     with gr.Column(scale=1,elem_classes='panel'):
-     engine=gr.Radio(['Detector ligero tipo YOLO (sintético)','YOLO oficial (pesos propios)'],value='Detector ligero tipo YOLO (sintético)',label='Motor')
+     engine=gr.Radio(['YOLOv8 oficial · Sangre (BCCD)','Detector ligero tipo YOLO (sintético)','YOLO oficial (pesos propios)'],value='YOLOv8 oficial · Sangre (BCCD)' if BLOOD_MODEL.is_file() else 'Detector ligero tipo YOLO (sintético)',label='Motor')
      conf=gr.Slider(.1,.95,.35,label='Umbral de puntuación');iou=gr.Slider(.1,.9,.5,label='IoU / NMS')
      auto=gr.Checkbox(True,label='Detectar automáticamente al importar')
-     enabled=gr.Checkbox(False,label='Activar detección continua de cámara')
+     enabled=gr.Checkbox(False,label='Inferencia continua',visible=False)
+     camera_on=gr.Button('▶ Activar cámara',variant='primary');camera_off=gr.Button('■ Detener cámara');camera_status=gr.Markdown('**Cámara desactivada** · Ningún fotograma enviado.')
      detect=gr.Button('Detectar imagen',variant='primary')
      send=gr.Button('Enviar último fotograma al laboratorio 2D')
      sendinfo=gr.Markdown('El laboratorio 3D utiliza máscaras neuronales, no cajas de detección.')
     with gr.Column(scale=2,elem_classes='panel'):
-     with gr.Tabs():
-      with gr.Tab('Importar imagen'):
+     with gr.Tabs() as sources_tabs:
+      with gr.Tab('Importar imagen',id='image'):
        file=gr.Image(sources=['upload','clipboard'],type='numpy',height=380,label='Arrastra o pega una imagen microscópica')
-      with gr.Tab('Cámara en vivo'):
-       cam=gr.Image(sources=['webcam'],streaming=True,type='numpy',height=380,label='Permite acceso a tu cámara')
+      with gr.Tab('Cámara en vivo',id='camera'):
+       cam=gr.Image(sources=['webcam'],streaming=True,type='numpy',height=380,label='Cámara de la laptop · pulsa el icono de cámara y autoriza el acceso',visible=False)
       with gr.Tab('Video'):
        video=gr.Video(sources=['upload'],label='Cargar video microscópico');play=gr.Button('Procesar video');stop=gr.Button('Detener video')
     with gr.Column(scale=2,elem_classes='panel'):
      out=gr.Image(height=430,label='Resultado de detección',interactive=False)
      info=gr.Markdown('Selecciona una fuente.')
+   camera_on.click(lambda:(True,gr.update(visible=True),gr.update(selected='camera'),'**Cámara habilitada** · Pulsa el icono del visor y acepta el permiso del navegador.'),None,[enabled,cam,sources_tabs,camera_status],queue=False)
+   camera_off.click(lambda:(False,gr.update(value=None,visible=False),'**Detección detenida** · Cierra también la captura con el control del visor si el navegador mantiene el permiso.'),None,[enabled,cam,camera_status],queue=False)
    boxes=gr.Dataframe(headers=['ID cuadro','Clase','Puntuación','X1','Y1','X2','Y2'],interactive=False)
    def frame(im,c,i,e):
     a,b,d=live(im,c,i,e);return a,b,d,im
@@ -104,11 +109,11 @@ with gr.Blocks(title='EyeScope | Biological Research Studio',delete_cache=(3600,
     if im is None or not on:return gr.skip(),gr.skip(),gr.skip(),gr.skip()
     return frame(im,c,i,e)
    def stream(im,c,i,e,on):
-    if not on or im is None:return gr.skip(),gr.skip(),gr.skip(),gr.skip()
-    return frame(im,c,i,e)
+    if not on or im is None:return gr.skip(),gr.skip(),gr.skip(),gr.skip(),gr.skip()
+    a,b,d,f=frame(im,c,i,e);return a,b,d,f,'**Cámara transmitiendo** · Fotograma procesado: '+time.strftime('%H:%M:%S')
    detect.click(frame,[file,conf,iou,engine],[out,boxes,info,last_frame],api_name='yolo')
    file.change(auto_frame,[file,conf,iou,engine,auto],[out,boxes,info,last_frame])
-   cam.stream(stream,[cam,conf,iou,engine,enabled],[out,boxes,info,last_frame],stream_every=.5,time_limit=60,concurrency_limit=1)
+   cam.stream(stream,[cam,conf,iou,engine,enabled],[out,boxes,info,last_frame,camera_status],stream_every=.5,time_limit=60,concurrency_limit=1)
    job=play.click(video_detect,[video,conf,iou,engine],[out,boxes,info,last_frame],concurrency_limit=1)
    stop.click(lambda:None,None,None,cancels=[job],queue=False)
    def send_frame(im):
