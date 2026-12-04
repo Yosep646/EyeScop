@@ -28,6 +28,23 @@ def segment_frame(im):
  if a is None:raise ValueError('Carga una micrografía o captura un fotograma.')
  return analyze_2d(a,source='Imagen externa (sin validar)')
 
+TYPE_NAMES={'epithelial':'Epitelial','muscle':'Muscular','blood':'Sanguínea','neural':'Nerviosa','epidermis':'Epidermis vegetal','stomata':'Estomas','chloroplast-rich':'Tejido rico en cloroplastos','root':'Raíz vegetal'}
+def field_type(name,score):
+ name=str(name)
+ if '/' not in name or score<.7:return 'No determinada','Tipo incierto'
+ family,key=[v.strip() for v in name.split('/',1)]
+ key=key.removesuffix('-like')
+ return {'Animal':'Animal','Plant':'Vegetal'}.get(family,'No determinada'),TYPE_NAMES.get(key,key)
+def field_classification(im):
+ from eyescope_engine import CLASSIFIER
+ from lab import classify
+ a=fit_image(im,128)
+ if a is None:return 'Familia y tipo: no determinados.'
+ gray=np.asarray(Image.fromarray(a).convert('L'),dtype=np.float32)/255
+ if min(gray.shape)<8 or gray.std()<.025:return 'Familia y tipo: no determinados (imagen insuficiente).'
+ with LOCK:name,scores=classify(gray,CLASSIFIER)
+ score=float(scores.max());family,kind=field_type(name,score)
+ return f"**Familia sugerida:** {family}  ·  **Tipo probable del campo:** {kind}  ·  **Puntuación del clasificador:** {score:.1%}. Hipótesis experimental basada en datos sintéticos; no es identificación confirmada de cada célula."
 def segment_boxes(im,conf):
  from PIL import ImageDraw
  r=segment_frame(im);pic=Image.fromarray(r['overlay']);d=ImageDraw.Draw(pic);rows=[]
@@ -44,6 +61,7 @@ def volume_call(fn,*args):
  except Exception as e:raise gr.Error(str(e)) from e
 CSS=".gradio-container{background:#08121e!important;max-width:none!important;padding:14px!important;color:#e9f4fa!important} #brand h1{font-size:32px;color:#eaf6ff} #brand strong{color:#48e8ba} .panel{background:#101e2c!important;border:1px solid #294352!important;border-radius:12px!important;padding:12px!important} #run{background:#48e8ba!important;color:#071921!important;font-weight:700}"
 CSS += """ #guide2d{padding:12px 16px;background:#112635;border:1px solid #294352;border-radius:12px} #workspace2d{align-items:flex-start;gap:12px} #workspace2d .panel{background:#101e2c!important;border-radius:14px!important;padding:14px!important} #summary2d{padding:12px;background:#0b1723;border:1px solid #30544d;border-radius:10px} #run{min-height:48px!important;box-shadow:0 4px 18px #48e8ba20} #workspace2d h3{font-size:15px!important;color:#9fe7d6!important} @media(max-width:800px){#workspace2d{flex-direction:column!important} #workspace2d > div{width:100%!important;min-width:0!important}} """
+CSS += " #classification-live{padding:16px;background:#102938;border:1px solid #387467;border-radius:12px;line-height:1.65} "
 THEME=gr.themes.Base(primary_hue='emerald',neutral_hue='slate').set(body_background_fill='#08121e',body_background_fill_dark='#08121e',body_text_color='#e9f4fa',body_text_color_dark='#e9f4fa',block_background_fill='#101e2c',block_background_fill_dark='#101e2c',input_background_fill='#152b3b',input_background_fill_dark='#152b3b')
 HEADERS=['ID','X','Y','Área px²','Perímetro px','Circularidad','Excentricidad','Puntuación']
 def run(im,th,op,scale,source,blur,illum,noise):
@@ -56,10 +74,17 @@ def run(im,th,op,scale,source,blur,illum,noise):
 def pick(r,evt:gr.SelectData):return inspect(r,*evt.index[:2])
 def live(im,conf,iou,engine):
  try:
-  if engine=='Segmentación microscópica (experimental)':return segment_boxes(im,conf)
-  if engine=='YOLOv8 oficial · Sangre (BCCD)':return blood_detect(im,conf,iou)
+  if engine=='Segmentación microscópica (experimental)':
+   a,b,c=segment_boxes(im,conf);return a,b,field_classification(im)+'\n\n'+c
+  if engine=='YOLOv8 oficial · Sangre (BCCD)':
+   a,b,c=blood_detect(im,conf,iou)
+   from collections import Counter
+   counts=Counter(row[1] for row in b)
+   desc='**Familia:** Animal / tejido sanguíneo (modelo específico). **Tipos detectados:** '+', '.join(f'{k}: {v}' for k,v in counts.items()) if counts else '**Familia y tipo:** no determinados; ninguna detección sanguínea supera el umbral.'
+   return a,b,desc+'\n\n'+c
   if engine=='YOLO oficial (pesos propios)':return yolo_detect(im,conf,iou)
-  with LOCK:return grid_detect(im,conf,iou)
+  with LOCK:a,b,c=grid_detect(im,conf,iou)
+  return a,b,field_classification(im)+'\n\n'+c
  except (ValueError,RuntimeError,ImportError,OSError) as e:raise gr.Error(str(e)) from e
 def snapshot(im):
  if im is None:raise gr.Error('Primero carga una imagen o captura un fotograma.')
@@ -165,10 +190,11 @@ with gr.Blocks(title='EyeScope | Biological Research Studio',delete_cache=(3600,
        video=gr.Video(sources=['upload'],label='Cargar video microscópico');play=gr.Button('Procesar video');stop=gr.Button('Detener video')
     with gr.Column(scale=2,elem_classes='panel'):
      out=gr.Image(height=430,label='Resultado de detección',interactive=False)
-     info=gr.Markdown('Selecciona una fuente.')
+     gr.Markdown('### Identificación biológica')
+     info=gr.Markdown('Selecciona una fuente para consultar familia, tipo y resultados.',elem_id='classification-live')
    camera_on.click(lambda:(True,gr.update(visible=True),gr.update(selected='camera'),'**Cámara habilitada** · Pulsa el icono del visor y acepta el permiso del navegador.'),None,[enabled,cam,sources_tabs,camera_status],queue=False)
    camera_off.click(lambda:(False,gr.update(value=None,visible=False),'**Detección detenida** · Cierra también la captura con el control del visor si el navegador mantiene el permiso.'),None,[enabled,cam,camera_status],queue=False)
-   boxes=gr.Dataframe(headers=['ID cuadro','Clase','Puntuación','X1','Y1','X2','Y2'],interactive=False)
+   boxes=gr.Dataframe(headers=['ID cuadro','Clase detectada','Puntuación de detección','X1','Y1','X2','Y2'],interactive=False,label='Detecciones individuales (tipo específico solo con YOLO entrenado)')
    def frame(im,c,i,e):
     if im is None:return None,[],'Carga una imagen o captura un fotograma.',None
     try:
