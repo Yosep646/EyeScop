@@ -1,0 +1,25 @@
+{
+  "model": "Ultralytics YOLOv8n",
+  "domain": "BCCD blood smear only",
+  "classes": {
+    "0": "RBC",
+    "1": "WBC",
+    "2": "Platelets"
+  },
+  "imgsz": 320,
+  "epochs": 25,
+  "precision": 0.8062164934629464,
+  "recall": 0.9380837978851382,
+  "mAP50": 0.9136166249048451,
+  "mAP50_95": 0.6275433242664096,
+  "provenance": {
+    "source": "https://github.com/Shenggan/BCCD_Dataset",
+    "commit": "d272fb14cdff6e473fafeeeba32aba5f560e9e43",
+    "counts": {
+      "train": 205,
+      "val": 87,
+      "test": 72
+    },
+    "limit": "Image split only; patient independence unknown"
+  }
+}
