@@ -1,8 +1,12 @@
-import argparse,os
+import argparse,os,time
+from PIL import Image
+import numpy as np
 import gradio as gr
 from eyescope_engine import NAMES,sample,analyze_2d,inspect,export,yolo_detect
 from matplotlib.figure import Figure
 from volume3d import relief, stack
+from grid_detector import detect as grid_detect
+from eyescope_engine import ROOT, LOCK
 
 def volume_call(fn,*args):
  try:return fn(*args)
@@ -18,9 +22,31 @@ def run(im,th,op,scale,source,blur,illum,noise):
  c,j=export(r);summary=f"### {rep['classification']}\n**{len(rows)}** células candidatas · **{len(rep['nuclei'])}** núcleos candidatos\n\nPuntuación: {rep['score']:.1%} · {rep['elapsed_ms']:.0f} ms\n\n{source} · Modelo entrenado con datos sintéticos"
  return r['overlay'],r['heat'],r['model2d'],summary,table,f,r,c,j,None,'Selecciona una célula.'
 def pick(r,evt:gr.SelectData):return inspect(r,*evt.index[:2])
-def live(im,conf,iou):
- try:return yolo_detect(im,conf,iou)
- except (ValueError,RuntimeError,ImportError) as e:raise gr.Error(str(e)) from e
+def live(im,conf,iou,engine):
+ try:
+  if engine=='YOLO oficial (pesos propios)':return yolo_detect(im,conf,iou)
+  with LOCK:return grid_detect(im,conf,iou)
+ except (ValueError,RuntimeError,ImportError,OSError) as e:raise gr.Error(str(e)) from e
+def snapshot(im):
+ if im is None:raise gr.Error('Primero carga una imagen o captura un fotograma.')
+ a=Image.fromarray(np.asarray(im)).convert('RGB');a.thumbnail((512,512))
+ return np.array(a),'Imagen externa (sin validar)'
+def video_detect(path,conf,iou,engine):
+ import cv2
+ if not path:raise gr.Error('Selecciona un video.')
+ cap=cv2.VideoCapture(path)
+ try:
+  if not cap.isOpened():raise gr.Error('No se pudo abrir el video.')
+  fps=max(1,cap.get(cv2.CAP_PROP_FPS));stride=max(1,int(fps/3));n=0;start=time.monotonic()
+  while n<1800 and time.monotonic()-start<90:
+   ok,frame=cap.read()
+   if not ok:break
+   n+=1
+   if n%stride!=1%stride:continue
+   a=Image.fromarray(cv2.cvtColor(frame,cv2.COLOR_BGR2RGB));a.thumbnail((640,640));im=np.array(a)
+   out,rows,info=live(im,conf,iou,engine)
+   yield out,rows,info+f' · video {n/fps:.1f} s',im
+ finally:cap.release()
 with gr.Blocks(title='EyeScope | Biological Research Studio',delete_cache=(3600,3600)) as app:
  gr.Markdown('# ◉ EyeScope **AI**\nBiological Research Studio / Laboratorio científico · CPU · Prototipo de investigación',elem_id='brand')
  state=gr.State(None,time_to_live=1800)
@@ -48,18 +74,46 @@ with gr.Blocks(title='EyeScope | Biological Research Studio',delete_cache=(3600,
     with gr.Column(scale=1,min_width=230,elem_classes='panel'):
      summary=gr.Markdown('### Resumen del análisis');crop=gr.Image(height=135,label='Inspector celular',interactive=False);detail=gr.Markdown('Selecciona una célula después del análisis.');plot=gr.Plot(label='Distribución de áreas');csvfile=gr.File(label='Exportar CSV');jsonfile=gr.File(label='Exportar JSON')
    gen.click(lambda k,s:(sample(k,s),'Simulación'),[kind,seed],[image,source]);image.upload(lambda:'Imagen externa (sin validar)',None,source);go.click(run,[image,th,op,scale,source,blur,illum,noise],[overlay,heat,model2d,summary,table,plot,state,csvfile,jsonfile,crop,detail],api_name='detect');overlay.select(pick,state,[crop,detail]);model2d.select(pick,state,[crop,detail])
-  with gr.Tab('YOLO · Cámara en vivo'):
-   gr.Markdown('### Detección YOLO especializada\nRequiere weights/cells.pt entrenado específicamente. No disponible sin pesos. La cámara común solo permite capturar fotografías de micrografías.')
+  with gr.Tab('Detección AI · Imagen / Cámara / Video'):
+   gr.Markdown('## Detección de imágenes y video\nCarga una micrografía o activa la cámara. El detector ligero tipo YOLO se entrena con datos sintéticos; no equivale a YOLO oficial ni valida células reales. YOLO oficial requiere weights/cells.pt y Ultralytics. Solo usa material no sensible.')
+   last_frame=gr.State(None,time_to_live=1800)
    with gr.Row():
-    cam=gr.Image(sources=['webcam'],streaming=True,type='numpy',height=430,label='Cámara');out=gr.Image(height=430,label='Detección YOLO',interactive=False)
-   with gr.Row():
-    conf=gr.Slider(.1,.95,.35,label='Confianza');iou=gr.Slider(.1,.9,.5,label='IoU');enabled=gr.Checkbox(False,label='Inferencia continua')
-   info=gr.Markdown('Activa la cámara cuando el modelo esté disponible.');boxes=gr.Dataframe(headers=['ID cuadro','Clase','Puntuación','X1','Y1','X2','Y2'],interactive=False)
-   def stream(im,c,i,on):
-    if not on:return gr.skip(),gr.skip(),gr.skip()
-    return live(im,c,i)
-   cam.stream(stream,[cam,conf,iou,enabled],[out,boxes,info],stream_every=.35,time_limit=60,concurrency_limit=1)
-   file=gr.Image(sources=['upload'],type='numpy',label='Imagen microscópica para YOLO');detect=gr.Button('Detectar imagen YOLO');detect.click(live,[file,conf,iou],[out,boxes,info],api_name='yolo')
+    with gr.Column(scale=1,elem_classes='panel'):
+     engine=gr.Radio(['Detector ligero tipo YOLO (sintético)','YOLO oficial (pesos propios)'],value='Detector ligero tipo YOLO (sintético)',label='Motor')
+     conf=gr.Slider(.1,.95,.35,label='Umbral de puntuación');iou=gr.Slider(.1,.9,.5,label='IoU / NMS')
+     auto=gr.Checkbox(True,label='Detectar automáticamente al importar')
+     enabled=gr.Checkbox(False,label='Activar detección continua de cámara')
+     detect=gr.Button('Detectar imagen',variant='primary')
+     send=gr.Button('Enviar último fotograma al laboratorio 2D')
+     sendinfo=gr.Markdown('El laboratorio 3D utiliza máscaras neuronales, no cajas de detección.')
+    with gr.Column(scale=2,elem_classes='panel'):
+     with gr.Tabs():
+      with gr.Tab('Importar imagen'):
+       file=gr.Image(sources=['upload','clipboard'],type='numpy',height=380,label='Arrastra o pega una imagen microscópica')
+      with gr.Tab('Cámara en vivo'):
+       cam=gr.Image(sources=['webcam'],streaming=True,type='numpy',height=380,label='Permite acceso a tu cámara')
+      with gr.Tab('Video'):
+       video=gr.Video(sources=['upload'],label='Cargar video microscópico');play=gr.Button('Procesar video');stop=gr.Button('Detener video')
+    with gr.Column(scale=2,elem_classes='panel'):
+     out=gr.Image(height=430,label='Resultado de detección',interactive=False)
+     info=gr.Markdown('Selecciona una fuente.')
+   boxes=gr.Dataframe(headers=['ID cuadro','Clase','Puntuación','X1','Y1','X2','Y2'],interactive=False)
+   def frame(im,c,i,e):
+    a,b,d=live(im,c,i,e);return a,b,d,im
+   def auto_frame(im,c,i,e,on):
+    if im is None or not on:return gr.skip(),gr.skip(),gr.skip(),gr.skip()
+    return frame(im,c,i,e)
+   def stream(im,c,i,e,on):
+    if not on or im is None:return gr.skip(),gr.skip(),gr.skip(),gr.skip()
+    return frame(im,c,i,e)
+   detect.click(frame,[file,conf,iou,engine],[out,boxes,info,last_frame],api_name='yolo')
+   file.change(auto_frame,[file,conf,iou,engine,auto],[out,boxes,info,last_frame])
+   cam.stream(stream,[cam,conf,iou,engine,enabled],[out,boxes,info,last_frame],stream_every=.5,time_limit=60,concurrency_limit=1)
+   job=play.click(video_detect,[video,conf,iou,engine],[out,boxes,info,last_frame],concurrency_limit=1)
+   stop.click(lambda:None,None,None,cancels=[job],queue=False)
+   def send_frame(im):
+    a,b=snapshot(im);return a,b,'Fotograma enviado. Abre Microscopía y modelado 2D y ejecuta análisis; luego Volume Studio 3D.'
+   send.click(send_frame,last_frame,[image,source,sendinfo])
   with gr.Tab('Volume Studio · 3D'):
    gr.Markdown('## Reconstrucción y exploración tridimensional\nGenera geometría a partir de la última detección 2D o importa un volumen TIFF. El relieve 2D es una aproximación, no profundidad observada.')
    with gr.Row():
@@ -83,7 +137,7 @@ with gr.Blocks(title='EyeScope | Biological Research Studio',delete_cache=(3600,
    make3.click(lambda r,i,h,o:volume_call(relief,r,i,h,o),[state,cell3,depth3,alpha3],[view3,status3,obj3,ply3],api_name='volume3d')
    makez.click(lambda p,x,z,o:volume_call(stack,p,x,z,o),[zfile,xy3,z3,alpha3],[view3,status3,obj3,ply3],api_name='stack3d')
   with gr.Tab('Información'):
-   gr.Markdown('## Trazabilidad\nModelos regenerados durante compilación con datos sintéticos. No hay validación experimental. YOLO requiere pesos especializados. Utiliza únicamente imágenes de investigación no sensibles.')
+   gr.Markdown('## Trazabilidad\nModelos regenerados durante compilación con datos sintéticos. No hay validación experimental. El detector ligero tipo YOLO usa entrenamiento sintético; YOLO oficial requiere pesos especializados. Utiliza únicamente imágenes de investigación no sensibles.')
 if __name__=='__main__':
  p=argparse.ArgumentParser();p.add_argument('--port',type=int,default=int(os.getenv('PORT','7860')));p.add_argument('--host',default='127.0.0.1');args=p.parse_args()
  app.queue(default_concurrency_limit=1,max_size=8).launch(server_name=args.host,server_port=args.port,share=False,theme=THEME,css=CSS,max_file_size='12mb')

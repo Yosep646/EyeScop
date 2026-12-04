@@ -3,3 +3,7 @@ Cloud edition: Python, Gradio, PyTorch, eight-class synthetic classifier, 2D seg
 
 ## Volume Studio 3D
 Generate rounded relief from the last 2D detection or segment a grayscale TIFF stack (2–32 slices, max 256×256). Rotate and zoom in Plotly; export OBJ/PLY. Relief height is assumed, not measured. TIFF segmentation uses the synthetic-trained 2D model slice by slice, not a validated volumetric model. Run `python -m unittest test_volume3d`.
+
+
+## Live detection
+Upload, paste, webcam and bounded video processing. The default single-stage grid detector is YOLO-inspired, not official Ultralytics, and is trained only on generated images during build. External images can be processed but accuracy is unvalidated. Official YOLO requires separately supplied trusted weights and optional dependencies. Send the last frame to 2D segmentation then 3D relief. Camera sessions are limited to 60 seconds per stream; video processing to 90 seconds and sampled frames.
