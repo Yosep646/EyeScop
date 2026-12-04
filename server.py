@@ -2,6 +2,11 @@ import argparse,os
 import gradio as gr
 from eyescope_engine import NAMES,sample,analyze_2d,inspect,export,yolo_detect
 from matplotlib.figure import Figure
+from volume3d import relief, stack
+
+def volume_call(fn,*args):
+ try:return fn(*args)
+ except Exception as e:raise gr.Error(str(e)) from e
 CSS=".gradio-container{background:#08121e!important;max-width:none!important;padding:14px!important;color:#e9f4fa!important} #brand h1{font-size:32px;color:#eaf6ff} #brand strong{color:#48e8ba} .panel{background:#101e2c!important;border:1px solid #294352!important;border-radius:12px!important;padding:12px!important} #run{background:#48e8ba!important;color:#071921!important;font-weight:700}"
 THEME=gr.themes.Base(primary_hue='emerald',neutral_hue='slate').set(body_background_fill='#08121e',body_background_fill_dark='#08121e',body_text_color='#e9f4fa',body_text_color_dark='#e9f4fa',block_background_fill='#101e2c',block_background_fill_dark='#101e2c',input_background_fill='#152b3b',input_background_fill_dark='#152b3b')
 HEADERS=['ID','X','Y','Área px²','Perímetro px','Circularidad','Excentricidad','Puntuación']
@@ -55,6 +60,28 @@ with gr.Blocks(title='EyeScope | Biological Research Studio',delete_cache=(3600,
     return live(im,c,i)
    cam.stream(stream,[cam,conf,iou,enabled],[out,boxes,info],stream_every=.35,time_limit=60,concurrency_limit=1)
    file=gr.Image(sources=['upload'],type='numpy',label='Imagen microscópica para YOLO');detect=gr.Button('Detectar imagen YOLO');detect.click(live,[file,conf,iou],[out,boxes,info],api_name='yolo')
+  with gr.Tab('Volume Studio · 3D'):
+   gr.Markdown('## Reconstrucción y exploración tridimensional\nGenera geometría a partir de la última detección 2D o importa un volumen TIFF. El relieve 2D es una aproximación, no profundidad observada.')
+   with gr.Row():
+    with gr.Column(scale=1,min_width=220,elem_classes='panel'):
+     gr.Markdown('### Relieve de detección')
+     cell3=gr.Number(value=0,precision=0,minimum=0,label='ID celular (0 = todas)')
+     depth3=gr.Slider(3,40,12,step=1,label='Altura artificial (px)')
+     alpha3=gr.Slider(.2,1,.85,label='Opacidad')
+     make3=gr.Button('Generar modelo 3D',variant='primary')
+     gr.Markdown('### Volumen microscópico')
+     zfile=gr.File(file_types=['.tif','.tiff'],type='filepath',label='Z-stack TIFF monocanal')
+     xy3=gr.Number(value=1,minimum=.00001,label='Calibración XY µm/píxel')
+     z3=gr.Number(value=1,minimum=.00001,label='Separación Z µm')
+     makez=gr.Button('Segmentar volumen TIFF')
+    with gr.Column(scale=3,elem_classes='panel'):
+     view3=gr.Plot(label='Visor 3D · rotar, acercar y desplazar')
+     status3=gr.Markdown('Ejecuta primero el análisis 2D o importa un volumen.')
+     with gr.Row():
+      obj3=gr.File(label='Exportar OBJ')
+      ply3=gr.File(label='Exportar PLY')
+   make3.click(lambda r,i,h,o:volume_call(relief,r,i,h,o),[state,cell3,depth3,alpha3],[view3,status3,obj3,ply3],api_name='volume3d')
+   makez.click(lambda p,x,z,o:volume_call(stack,p,x,z,o),[zfile,xy3,z3,alpha3],[view3,status3,obj3,ply3],api_name='stack3d')
   with gr.Tab('Información'):
    gr.Markdown('## Trazabilidad\nModelos regenerados durante compilación con datos sintéticos. No hay validación experimental. YOLO requiere pesos especializados. Utiliza únicamente imágenes de investigación no sensibles.')
 if __name__=='__main__':

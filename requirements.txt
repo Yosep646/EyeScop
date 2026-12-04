@@ -9,3 +9,5 @@ Pillow
 matplotlib
 opencv-python
 gradio==6.5.1
+
+plotly>=6,<7
