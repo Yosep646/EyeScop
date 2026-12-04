@@ -35,16 +35,21 @@ def field_type(name,score):
  family,key=[v.strip() for v in name.split('/',1)]
  key=key.removesuffix('-like')
  return {'Animal':'Animal','Plant':'Vegetal'}.get(family,'No determinada'),TYPE_NAMES.get(key,key)
-def field_classification(im):
+def field_prediction(im):
  from eyescope_engine import CLASSIFIER
  from lab import classify
  a=fit_image(im,128)
- if a is None:return 'Familia y tipo: no determinados.'
+ if a is None:return 'No determinado','Tipo incierto',None
  gray=np.asarray(Image.fromarray(a).convert('L'),dtype=np.float32)/255
- if min(gray.shape)<8 or gray.std()<.025:return 'Familia y tipo: no determinados (imagen insuficiente).'
+ if min(gray.shape)<8 or gray.std()<.025:return 'No determinado','Tipo incierto',None
  with LOCK:name,scores=classify(gray,CLASSIFIER)
  score=float(scores.max());family,kind=field_type(name,score)
- return f"**Familia sugerida:** {family}  ·  **Tipo probable del campo:** {kind}  ·  **Puntuación del clasificador:** {score:.1%}. Hipótesis experimental basada en datos sintéticos; no es identificación confirmada de cada célula."
+ return family,kind,score
+def classify_rows(im,rows):
+ family,kind,score=field_prediction(im)
+ label=f'{family} / {kind} (contexto del campo)' if score is not None and score>=.7 and family!='No determinada' else 'Tipo individual no determinado'
+ result=[[r[0],label,r[2],*r[3:]] for r in rows]
+ return result,f"**Grupo biológico sugerido:** {family} · **Tipo probable del campo:** {kind} · **Puntuación del campo:** "+(f'{score:.1%}' if score is not None else 'No disponible')+". Las filas muestran la hipótesis del campo, no una clasificación individual. Modelo sintético no validado en imágenes reales."
 def segment_boxes(im,conf):
  from PIL import ImageDraw
  r=segment_frame(im);pic=Image.fromarray(r['overlay']);d=ImageDraw.Draw(pic);rows=[]
@@ -75,7 +80,7 @@ def pick(r,evt:gr.SelectData):return inspect(r,*evt.index[:2])
 def live(im,conf,iou,engine):
  try:
   if engine=='Segmentación microscópica (experimental)':
-   a,b,c=segment_boxes(im,conf);return a,b,field_classification(im)+'\n\n'+c
+   a,b,c=segment_boxes(im,conf);b,desc=classify_rows(im,b);return a,b,desc+'\n\n'+c
   if engine=='YOLOv8 oficial · Sangre (BCCD)':
    a,b,c=blood_detect(im,conf,iou)
    from collections import Counter
@@ -84,7 +89,7 @@ def live(im,conf,iou,engine):
    return a,b,desc+'\n\n'+c
   if engine=='YOLO oficial (pesos propios)':return yolo_detect(im,conf,iou)
   with LOCK:a,b,c=grid_detect(im,conf,iou)
-  return a,b,field_classification(im)+'\n\n'+c
+  b,desc=classify_rows(im,b);return a,b,desc+'\n\n'+c
  except (ValueError,RuntimeError,ImportError,OSError) as e:raise gr.Error(str(e)) from e
 def snapshot(im):
  if im is None:raise gr.Error('Primero carga una imagen o captura un fotograma.')
@@ -194,7 +199,7 @@ with gr.Blocks(title='EyeScope | Biological Research Studio',delete_cache=(3600,
      info=gr.Markdown('Selecciona una fuente para consultar familia, tipo y resultados.',elem_id='classification-live')
    camera_on.click(lambda:(True,gr.update(visible=True),gr.update(selected='camera'),'**Cámara habilitada** · Pulsa el icono del visor y acepta el permiso del navegador.'),None,[enabled,cam,sources_tabs,camera_status],queue=False)
    camera_off.click(lambda:(False,gr.update(value=None,visible=False),'**Detección detenida** · Cierra también la captura con el control del visor si el navegador mantiene el permiso.'),None,[enabled,cam,camera_status],queue=False)
-   boxes=gr.Dataframe(headers=['ID cuadro','Clase detectada','Puntuación de detección','X1','Y1','X2','Y2'],interactive=False,label='Detecciones individuales (tipo específico solo con YOLO entrenado)')
+   boxes=gr.Dataframe(headers=['ID','Tipo biológico / contexto','Puntuación de detección','X1','Y1','X2','Y2'],interactive=False,label='Resultados: tipo individual YOLO o contexto experimental del campo')
    def frame(im,c,i,e):
     if im is None:return None,[],'Carga una imagen o captura un fotograma.',None
     try:
